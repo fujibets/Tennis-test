@@ -1,0 +1,46 @@
+name: WTA Discord Alerts
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-matches:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install requests
+        run: pip install requests
+
+      - name: Run Discord watcher
+        env:
+          LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python discord_watcher.py
+
+      - name: Save sent alerts state if changed
+        run: |
+          if [ -f sent_alerts.json ] && ! git diff --quiet sent_alerts.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add sent_alerts.json
+            git commit -m "chore: update sent_alerts.json [skip ci]"
+            git push
+          elif [ -f sent_alerts.json ] && ! git ls-files --error-unmatch sent_alerts.json >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add sent_alerts.json
+            git commit -m "chore: create sent_alerts.json [skip ci]"
+            git push
+          fi
