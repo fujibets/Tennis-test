@@ -84,6 +84,19 @@ def get_players(match: dict) -> tuple[str, str]:
     return p1, p2
 
 
+def is_match_over(match: dict) -> bool:
+    """True if either player already has 2 sets won (best-of-3 WTA)."""
+    score = match.get("score") if isinstance(match.get("score"), dict) else match
+    sets = score.get("sets") or [0, 0]
+    if isinstance(sets, list) and len(sets) >= 2:
+        try:
+            if max(int(sets[0] or 0), int(sets[1] or 0)) >= 2:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
 def score_started(match: dict) -> bool:
     """True once the match has moved off 0-0 / empty score."""
     score = match.get("score") if isinstance(match.get("score"), dict) else match
@@ -110,7 +123,9 @@ def format_score(match: dict) -> str:
         set_pairs = [f"{a}-{b}" for a, b in zip(games[0], games[1])]
         if set_pairs:
             parts.append(", ".join(set_pairs))
-    if points:
+    if isinstance(points, list) and len(points) == 2:
+        parts.append(f"({points[0]}-{points[1]})")
+    elif points not in (None, "", []):
         parts.append(f"({points})")
     return " ".join(parts) if parts else "0-0"
 
@@ -127,7 +142,6 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
-    # Keep state file compact (last 500 entries)
     if len(state) > 500:
         keys = list(state.keys())[-500:]
         state = {k: state[k] for k in keys}
@@ -164,33 +178,45 @@ def main() -> None:
             state[key] = now.isoformat()
             changed = True
 
-    # 2. Check live matches (warmup/live transition + first point off 0-0)
+    # 2. Check live matches (warmup/live transition vs. underway)
     for m in fetch_matches(api_key, "live"):
         mid = str(m.get("id"))
         p1, p2 = get_players(m)
         if not (is_favorite(p1, favorites) or is_favorite(p2, favorites)):
             continue
+        if is_match_over(m):
+            continue
 
         live_key = f"{mid}:live"
-        if live_key not in state:
-            msg = f"🎾 **Now Live / Warmup:** {p1} vs {p2}"
-            send_discord(webhook_url, msg)
-            state[live_key] = now.isoformat()
-            changed = True
-
         play_key = f"{mid}:first_point"
-        if score_started(m) and play_key not in state:
-            score_str = format_score(m)
-            msg = f"🟢 **Underway:** {p1} vs {p2} — `{score_str}`"
-            send_discord(webhook_url, msg)
-            state[play_key] = now.isoformat()
-            changed = True
+        started = score_started(m)
+
+        if not started:
+            if live_key not in state:
+                msg = f"🎾 **Now Live / Warmup:** {p1} vs {p2}"
+                send_discord(webhook_url, msg)
+                state[live_key] = now.isoformat()
+                changed = True
+        else:
+            if play_key not in state:
+                score_str = format_score(m)
+                label = "Underway" if live_key in state else "Underway (late catch)"
+                msg = f"🟢 **{label}:** {p1} vs {p2} — `{score_str}`"
+                send_discord(webhook_url, msg)
+                state[live_key] = state.get(live_key, now.isoformat())
+                state[play_key] = now.isoformat()
+                changed = True
 
     if changed:
         save_state(state)
         print("New alerts sent; state updated.")
     else:
         print("No new alerts.")
+
+
+if __name__ == "__main__":
+    main()
+
 
 
 if __name__ == "__main__":
